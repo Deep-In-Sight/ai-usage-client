@@ -30,6 +30,11 @@ type Config struct {
 	// (design D15). Both absolute; "" when not known.
 	CodexHome string `json:"codex_home,omitempty"`
 	CodexPath string `json:"codex_path,omitempty"`
+	// ClaudePath is the claude executable the installing shell found on
+	// its PATH, recorded as found: a link is not resolved, because Claude
+	// Code's own updater moves the target (design D2). Absolute; "" when
+	// not known.
+	ClaudePath string `json:"claude_path,omitempty"`
 }
 
 const (
@@ -96,6 +101,9 @@ func (c Config) Validate() error {
 	}
 	if c.CodexPath != "" && !filepath.IsAbs(c.CodexPath) {
 		return errors.New("config: codex_path must be an absolute path")
+	}
+	if c.ClaudePath != "" && !filepath.IsAbs(c.ClaudePath) {
+		return errors.New("config: claude_path must be an absolute path")
 	}
 	return nil
 }

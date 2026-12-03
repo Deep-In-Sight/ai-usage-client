@@ -17,6 +17,8 @@
 //	-pidfile FILE    write its process id (and, -mode child, the child's)
 //	-check-tty       print whether stdin and stdout are terminals
 //	-check-window    print whether it has a visible console window (Windows)
+//	-say TEXT        show TEXT before anything else (a marker a test looks
+//	                 for where it must never appear)
 //
 // Modes: renew rewrites the sign-in's expiresAt to now + 8 h (atomically)
 // when "/usage" and Enter are typed, and never on "/status"; norenew
@@ -69,10 +71,10 @@ func main() {
 }
 
 type opts struct {
-	mode, record, pidfile string
-	slow                  time.Duration
-	checkTTY, checkWindow bool
-	sleep                 bool
+	mode, record, pidfile, say string
+	slow                       time.Duration
+	checkTTY, checkWindow      bool
+	sleep                      bool
 }
 
 // parse reads the flags it knows from args and skips everything else.
@@ -99,6 +101,8 @@ func parse(o *opts, args []string) {
 			o.record = next()
 		case "-pidfile":
 			o.pidfile = next()
+		case "-say":
+			o.say = next()
 		case "-slow":
 			if d, err := time.ParseDuration(next()); err == nil {
 				o.slow = d
@@ -200,6 +204,9 @@ func run(args []string, w world) int {
 		}
 	}
 	say := func(s string) { _, _ = io.WriteString(w.out, s) }
+	if o.say != "" {
+		say(o.say + "\r\n")
+	}
 
 	if o.checkTTY {
 		in, out := false, false

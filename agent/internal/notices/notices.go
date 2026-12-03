@@ -83,7 +83,11 @@ var BorrowedCode = []Borrowed{
 			"naming Codex limit windows by their length, never by their position in the reply (agent/internal/codex)",
 			"asking the Codex CLI's app-server for the rate limits (initialize, initialized, account/rateLimits/read; " +
 				"replies matched by id) and ending it by closing its input, then stopping its process tree, in code that " +
-				"only test builds use: a released agent never starts the Codex CLI (agent/internal/codex)"},
+				"only test builds use: a released agent never starts the Codex CLI (agent/internal/codex)",
+			"having Claude Code renew its own expired sign-in: where the claude executable is looked for, its " +
+				"arguments (no tools, no MCP servers, Remote Control and hooks off), typing the command and then " +
+				"Enter every 0.8 s without reading the answer, accepting the folder-trust dialog only in the agent's " +
+				"own folder, and counting a success only when the stored sign-in changed (agent/internal/renew)"},
 		File: "borrowed/CodexBar/LICENSE"},
 }
 

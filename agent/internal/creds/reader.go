@@ -2,6 +2,9 @@ package creds
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -270,4 +273,70 @@ func (r *Reader) WithToken(ctx context.Context, fn func(token string) error) err
 		return ErrExpired
 	}
 	return fn(token)
+}
+
+// Stamp tells one state of the stored sign-in from another without
+// keeping it: the credentials file's size and modification time, or, for
+// a macOS keychain sign-in, the SHA-256 of the item (in memory only). Two
+// stamps of an unchanged sign-in are equal (==). A Stamp is never logged;
+// Key gives a short form that can be kept in the agent's state.
+type Stamp struct {
+	kind   uint8 // 0: file, 1: keychain
+	exists bool
+	size   int64
+	mod    int64 // UnixNano
+	sum    [sha256.Size]byte
+}
+
+// Key is a short hex digest of the stamp (16 characters): equal stamps
+// give equal keys. It says nothing about the sign-in's content.
+func (s Stamp) Key() string {
+	var b [1 + 1 + 8 + 8 + sha256.Size]byte
+	b[0] = s.kind
+	if s.exists {
+		b[1] = 1
+	}
+	binary.BigEndian.PutUint64(b[2:], uint64(s.size))
+	binary.BigEndian.PutUint64(b[10:], uint64(s.mod))
+	copy(b[18:], s.sum[:])
+	h := sha256.Sum256(b[:])
+	return hex.EncodeToString(h[:8])
+}
+
+func fileStamp(st stamp) Stamp {
+	s := Stamp{exists: st.exists, size: st.size}
+	if st.exists {
+		s.mod = st.mod.UnixNano()
+	}
+	return s
+}
+
+// Stamp returns the stored sign-in's stamp now. With the keychain (macOS)
+// it is the item's hash; when the item cannot be read, the credentials
+// file's stamp stands in if that file exists, else the keychain's error is
+// returned.
+func (r *Reader) Stamp(ctx context.Context) (Stamp, error) {
+	if r.o.UseKeychain {
+		b, err := r.o.Keychain(ctx, r.o.KeychainService)
+		if err == nil {
+			s := Stamp{kind: 1, exists: true, sum: sha256.Sum256(b)}
+			clear(b)
+			return s, nil
+		}
+		if st := stampOf(r.credPath()); st.exists {
+			return fileStamp(st), nil
+		}
+		return Stamp{}, err
+	}
+	return fileStamp(stampOf(r.credPath())), nil
+}
+
+// Reload reads the sign-in now, whatever the read-timing rule says (the
+// macOS keychain gap included): after Claude Code renewed it, the agent
+// sees the new sign-in at once (design D2).
+func (r *Reader) Reload(ctx context.Context) Login {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l, _ := r.read(ctx, r.o.Clock.Now())
+	return l
 }

@@ -230,7 +230,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           set -o pipefail
-          go test -count=1 -v ./internal/pty/ ./tools/fakeclaude/ 2>&1 | tee "$RUNNER_TEMP/pty.log" || {
+          go test -count=1 -v ./internal/pty/ ./internal/renew/ ./tools/fakeclaude/ 2>&1 | tee "$RUNNER_TEMP/pty.log" || {
             grep -E -- '^[[:space:]]*(--- FAIL|panic:)|_test\.go:[0-9]+:' "$RUNNER_TEMP/pty.log" |
               head -10 | sed -E 's/^[[:space:]]*/::error title=renew-pty::/'
             exit 1

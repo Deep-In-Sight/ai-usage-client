@@ -150,3 +150,21 @@ func TestCodexPaths(t *testing.T) {
 	must(t, err)
 	eq(t, got.CodexHome+got.CodexPath, "")
 }
+
+// claude_path (recorded at install, as found, links not resolved)
+// round-trips and must be absolute.
+func TestClaudePath(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	cli := filepath.Join(t.TempDir(), ".local", "bin", "claude")
+	c := Config{ServerURLs: []string{"http://ai-usage.local"}, IngestKey: "k-123", ClaudePath: cli}
+	must(t, Save(p, c))
+	got, err := Load(p)
+	must(t, err)
+	eq(t, got, c)
+	if _, err := Parse([]byte(`{"server_urls":["http://ai-usage.local"],"ingest_key":"k","claude_path":"claude"}`)); err == nil {
+		t.Fatal("a relative claude_path was accepted")
+	}
+	got, err = Parse([]byte(`{"server_urls":["http://ai-usage.local"],"ingest_key":"k"}`))
+	must(t, err)
+	eq(t, got.ClaudePath, "")
+}

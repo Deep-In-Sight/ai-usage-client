@@ -197,3 +197,11 @@ func TestIgnoresClaudesOwnFlags(t *testing.T) {
 	}
 	renewedNow(t, p)
 }
+
+func TestSayShowsTextFirst(t *testing.T) {
+	h, _ := home(t)
+	out, _ := play(t, []string{"-say", "Signed in as bob@example.com"}, []string{"HOME=" + h}, "")
+	if i, j := strings.Index(out, "Signed in as bob@example.com"), strings.Index(out, "> "); i < 0 || j < i {
+		t.Fatalf("screen %q", out)
+	}
+}

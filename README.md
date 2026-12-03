@@ -553,4 +553,8 @@ licence:
   in code that only test builds use (a released agent never starts the
   Codex CLI), how the Codex CLI's `app-server` is asked for the rate limits
   (`initialize`, then `account/rateLimits/read`, replies matched by id;
-  ended by closing its input, then stopping its whole process tree).
+  ended by closing its input, then stopping its whole process tree), and
+  how Claude Code is made to renew its own expired sign-in (where `claude`
+  is looked for, its arguments, typing the command and then Enter every
+  0.8 s, the folder-trust dialog accepted only in the agent's own folder,
+  success only when the stored sign-in changed).

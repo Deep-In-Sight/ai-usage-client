@@ -32,6 +32,10 @@ type Login struct {
 	Account          *Account
 	Source           string // "file", "keychain" or ""
 	Problem          string // why there is no usable sign-in; never file content
+	// CanRefresh: the sign-in holds a non-empty refresh token, so Claude
+	// Code can renew it by itself. Only its presence is known; its value is
+	// never read into memory as a string.
+	CanRefresh bool
 }
 
 // State is "not_signed_in", "expired" or "ok".
@@ -71,7 +75,18 @@ type rawCreds struct {
 		ExpiresAt        json.RawMessage `json:"expiresAt"` // read leniently: an odd value is an unknown expiry
 		SubscriptionType string          `json:"subscriptionType"`
 		RateLimitTier    string          `json:"rateLimitTier"`
+		RefreshToken     presence        `json:"refreshToken"` // only whether there is one
 	} `json:"claudeAiOauth"`
+}
+
+// presence decodes a JSON value as "a non-empty string is there", without
+// keeping (or even allocating) the string itself.
+type presence bool
+
+func (p *presence) UnmarshalJSON(b []byte) error {
+	// a JSON string is quoted; "" (2 bytes) is empty
+	*p = len(b) > 2 && b[0] == '"'
+	return nil
 }
 
 var (
@@ -90,7 +105,8 @@ func parseCreds(data []byte) (Login, string, error) {
 	if o == nil || o.AccessToken == "" {
 		return Login{Problem: errNoToken.Error()}, "", errNoToken
 	}
-	l := Login{HasToken: true, SubscriptionType: o.SubscriptionType, RateLimitTier: o.RateLimitTier}
+	l := Login{HasToken: true, SubscriptionType: o.SubscriptionType, RateLimitTier: o.RateLimitTier,
+		CanRefresh: bool(o.RefreshToken)}
 	if ms, err := strconv.ParseFloat(string(o.ExpiresAt), 64); err == nil && ms > 0 && ms < 1e15 {
 		l.ExpiresAt = time.UnixMilli(int64(ms)).UTC()
 	}
