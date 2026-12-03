@@ -16,18 +16,18 @@ func TestLimiter(t *testing.T) {
 
 	t1 := base.Add(2 * time.Minute)
 	l.Record(Result{FetchedAt: t1, HTTPStatus: 429})
-	t2 := t1.Add(120 * time.Second)
+	t2 := t1.Add(300 * time.Second)
 	eq(t, l.Allowed(t2.Add(-time.Second)), false)
 	l.Record(Result{FetchedAt: t2, HTTPStatus: 429})
-	eq(t, l.Allowed(t2.Add(239*time.Second)), false)
-	eq(t, l.Allowed(t2.Add(240*time.Second)), true)
-	eq(t, l.NextAllowed(), t2.Add(240*time.Second))
+	eq(t, l.Allowed(t2.Add(599*time.Second)), false)
+	eq(t, l.Allowed(t2.Add(600*time.Second)), true)
+	eq(t, l.NextAllowed(), t2.Add(600*time.Second))
 
-	t3 := t2.Add(300 * time.Second)
+	t3 := t2.Add(700 * time.Second)
 	l.Record(Result{FetchedAt: t3, HTTPStatus: 200}) // a success resets the level
 	t4 := t3.Add(time.Minute)
 	l.Record(Result{FetchedAt: t4, HTTPStatus: 429})
-	eq(t, l.NextAllowed(), t4.Add(120*time.Second))
+	eq(t, l.NextAllowed(), t4.Add(300*time.Second))
 
 	t5 := t4.Add(3 * time.Minute)
 	l.Record(Result{FetchedAt: t5, HTTPStatus: 0}) // any other result: 60 s
@@ -60,7 +60,7 @@ func TestLimiterSnapshotRestore(t *testing.T) {
 	at := base
 	for i := 0; i < HourlyCap; i++ {
 		l.Record(Result{FetchedAt: at, HTTPStatus: 429})
-		at = at.Add(10 * time.Minute)
+		at = at.Add(time.Hour)
 	}
 	s := l.Snapshot()
 	if len(s.Attempts) > HourlyCap {
@@ -72,7 +72,7 @@ func TestLimiterSnapshotRestore(t *testing.T) {
 	eq(t, r.Allowed(at), l.Allowed(at))
 	// the 429 level survives too
 	r.Record(Result{FetchedAt: at.Add(time.Hour), HTTPStatus: 429})
-	eq(t, r.NextAllowed(), at.Add(time.Hour+backoffMax))
+	eq(t, r.NextAllowed(), at.Add(time.Hour+ladderMax))
 }
 
 func TestLimiterClockSetBack(t *testing.T) {
@@ -80,10 +80,12 @@ func TestLimiterClockSetBack(t *testing.T) {
 	l.Record(Result{FetchedAt: base, HTTPStatus: 429})
 	l.Record(Result{FetchedAt: base.Add(3 * time.Minute), HTTPStatus: 429})
 	// the wall clock goes back a day: the wait is never longer than the
-	// longest backoff from now, and old attempts do not block for a day
+	// wait that was set (here the second step, 600 s) from now, and old
+	// attempts do not block for a day
 	back := base.Add(-24 * time.Hour)
 	eq(t, l.Allowed(back), false)
-	eq(t, l.Allowed(back.Add(backoffMax)), true)
+	eq(t, l.Allowed(back.Add(599*time.Second)), false)
+	eq(t, l.Allowed(back.Add(600*time.Second)), true)
 }
 
 func TestLimiterClockSetBackWithFullBudget(t *testing.T) {
@@ -98,4 +100,38 @@ func TestLimiterClockSetBackWithFullBudget(t *testing.T) {
 	back := base.Add(-24 * time.Hour)
 	eq(t, l.Allowed(back), false)
 	eq(t, l.Allowed(back.Add(time.Hour)), true)
+}
+
+// Design D4: min(24 h, max(300 s × 2^(n−1) up to 3600 s, Retry-After)).
+func TestBackoffLadder(t *testing.T) {
+	for n, want := range []int{0, 300, 600, 1200, 2400, 3600, 3600} {
+		eq(t, Backoff(n, 0), time.Duration(want)*time.Second)
+	}
+	eq(t, Backoff(60, 0), 3600*time.Second)
+	eq(t, Backoff(1, 7200*time.Second), 7200*time.Second)
+	eq(t, Backoff(4, 1000*time.Second), 2400*time.Second) // the step when Retry-After is shorter
+	eq(t, Backoff(1, 200_000*time.Second), 86_400*time.Second)
+
+	// the limiter walks the same ladder, and a restart goes on from where it was
+	var l Limiter
+	at := base
+	for _, want := range []int{300, 600, 1200} {
+		l.Record(Result{FetchedAt: at, HTTPStatus: 429})
+		eq(t, l.NextAllowed(), at.Add(time.Duration(want)*time.Second))
+		at = l.NextAllowed()
+	}
+	var r Limiter
+	r.Restore(l.Snapshot())
+	r.Record(Result{FetchedAt: at, HTTPStatus: 429})
+	eq(t, r.NextAllowed(), at.Add(2400*time.Second))
+	at = r.NextAllowed()
+	r.Record(Result{FetchedAt: at, HTTPStatus: 429, RetryAfter: 7200 * time.Second})
+	eq(t, r.NextAllowed(), at.Add(7200*time.Second))
+	// a long Retry-After survives a restart and is not cut short
+	var r2 Limiter
+	r2.Restore(r.Snapshot())
+	eq(t, r2.Allowed(at.Add(7199*time.Second)), false)
+	eq(t, r2.Allowed(at.Add(7200*time.Second)), true)
+	r2.Record(Result{FetchedAt: at.Add(7200 * time.Second), HTTPStatus: 200})
+	eq(t, r2.NextAllowed(), at.Add(7200*time.Second+MinGap)) // a success starts the ladder again
 }

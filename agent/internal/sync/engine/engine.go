@@ -61,6 +61,12 @@ const (
 	// maxRetryAfter caps the Retry-After reported to the server (design
 	// D11, B7: a wait never exceeds one day).
 	maxRetryAfter = 24 * time.Hour
+
+	// ClockReportOver: a server clock offset past this is logged and sent
+	// as client.clock_offset_ms (design D8).
+	ClockReportOver = 2 * time.Minute
+	// StoppingTimeout bounds the last sync when the agent ends (design D4).
+	StoppingTimeout = 2 * time.Second
 )
 
 // Modes.
@@ -124,6 +130,10 @@ type lane struct {
 	pcs           int
 	poller        string
 	serverProblem string
+	fetchState    string // "ok" | "stopped" | "" (an older server)
+	// excluded: the server never gives this PC fetching for this provider
+	// (fetch_excluded, kept in state.json); the lane never fetches
+	excluded bool
 
 	latest      *protocol.Latest
 	latestSaved string
@@ -141,12 +151,14 @@ type lane struct {
 
 // reply is one provider's part of a server answer.
 type reply struct {
-	role     string
-	fetchNow bool
-	latest   *protocol.Latest
-	pcs      int
-	poller   *string
-	problem  string
+	role       string
+	fetchNow   bool
+	latest     *protocol.Latest
+	pcs        int
+	poller     *string
+	problem    string
+	fetchState string
+	excluded   bool
 }
 
 // answer is a server answer in the engine's terms.
@@ -183,7 +195,12 @@ type Engine struct {
 	modeMu     sync.Mutex
 	clientMode string
 
+	// offset is the server's clock minus this PC's (design D8); safe from
+	// any goroutine
+	offset clock.Offset
+
 	// Engine goroutine only.
+	clockLogged  int    // the logged offset's sign: +1 behind, -1 ahead, 0 within ClockReportOver
 	followUps    int    // short waits left after a want_fresh sync
 	freshBase    string // the lanes' latest fetched_at when the refresh was sent
 	freshWaiting bool   // this step's wait is a follow-up wait
@@ -218,14 +235,14 @@ func New(d Deps) *Engine {
 		migrateLatest(d.LegacyLatestPath, d.LatestPath(provider.Claude), d.Log)
 	}
 	for _, p := range d.Providers {
-		l := &lane{p: p, id: p.ID()}
+		l := &lane{p: p, id: p.ID(), excluded: e.state.FetchExcluded[string(p.ID())]}
 		l.limiter.Restore(e.savedLimit(l.id))
 		if d.LatestPath != nil {
 			l.latestPath = d.LatestPath(l.id)
 			if b, err := os.ReadFile(l.latestPath); err == nil {
 				var x protocol.Latest
 				if json.Unmarshal(b, &x) == nil && x.FetchedAt != "" {
-					l.latest, l.latestSaved = &x, x.FetchedAt
+					l.latest, l.latestSaved = &x, savedKey(x)
 				}
 			}
 		}
@@ -241,7 +258,7 @@ func migrateLatest(legacy, claude string, lg *log.Logger) {
 	if _, err := os.Stat(legacy); err != nil {
 		return
 	}
-	if _, err := os.Stat(claude); err == nil && !newer(latestAt(legacy), latestAt(claude)) {
+	if _, err := os.Stat(claude); err == nil && !newer(latestAt(legacy), latestAt(claude)) { // v0.8 files: fetched_at only
 		if err := os.Remove(legacy); err != nil {
 			lg.Printf("latest: %v", err)
 		}
@@ -283,6 +300,10 @@ func (e *Engine) saveLimit(l *lane) {
 	}
 	e.saveState()
 }
+
+// Offset is the server clock offset as this engine measures it (design
+// D8); display code takes its "now" from Offset().Now.
+func (e *Engine) Offset() *clock.Offset { return &e.offset }
 
 // lane returns the lane of provider id, or nil.
 func (e *Engine) lane(id provider.ID) *lane {
@@ -371,7 +392,7 @@ func (e *Engine) Step(ctx context.Context) time.Duration {
 		// stand-alone fetches: every lane without a server, and lanes the
 		// server does not serve
 		if e.mode == ModeStandalone || l.unserved {
-			if now.Before(l.nextStandalone) || !e.canFetch(l, now) {
+			if l.excluded || now.Before(l.nextStandalone) || !e.canFetch(l, now) {
 				continue
 			}
 			e.fetch(ctx, l)
@@ -436,9 +457,10 @@ func (e *Engine) Step(ctx context.Context) time.Duration {
 }
 
 // canFetch: a usable sign-in with a known account (a result without one is
-// dropped by the server) and room under the lane's own fetch limit.
+// dropped by the server), room under the lane's own fetch limit, and a PC
+// the server does not exclude from fetching.
 func (e *Engine) canFetch(l *lane, now time.Time) bool {
-	return l.login.State == "ok" && l.login.AccountKey != "" && l.limiter.Allowed(now)
+	return !l.excluded && l.login.State == "ok" && l.login.AccountKey != "" && l.limiter.Allowed(now)
 }
 
 func clampNextSync(s int) time.Duration {
@@ -476,7 +498,7 @@ func (e *Engine) failed(err error, now time.Time) time.Duration {
 	wait := RetryInterval
 	if e.mode == ModeStandalone {
 		for _, l := range e.lanes {
-			if l.login.State != "ok" {
+			if l.login.State != "ok" || l.excluded {
 				continue
 			}
 			due := l.nextStandalone
@@ -509,12 +531,14 @@ func (e *Engine) syncOnce(ctx context.Context, now time.Time, wantFresh bool) (a
 		}
 		if !now.Before(e.fallbackUntil) {
 			req, sent := e.requestV2(wantFresh)
+			at := e.d.Clock.Now()
 			resp, err := e.d.Syncer.SyncV2(ctx, base, req)
 			if err == nil {
 				if e.fallback {
 					e.d.Log.Printf("the server speaks sync schema 2 again")
 				}
 				e.fallback, e.fallbackUntil = false, time.Time{}
+				e.observeClock(at, e.d.Clock.Now(), resp.ServerTime)
 				ans := answerV2(resp)
 				e.synced(base, ans, sent, e.d.Clock.Now())
 				return ans, nil
@@ -574,7 +598,8 @@ func answerV2(resp protocol.ResponseV2) answer {
 		if _, seen := a.lanes[id]; seen {
 			continue
 		}
-		r := reply{role: p.Role, fetchNow: p.FetchNow, pcs: p.Peers.PCs, poller: p.Peers.PollerHostname}
+		r := reply{role: p.Role, fetchNow: p.FetchNow, pcs: p.Peers.PCs, poller: p.Peers.PollerHostname,
+			fetchState: p.FetchState, excluded: p.FetchExcluded}
 		if p.Problem != nil {
 			r.problem = *p.Problem
 		}
@@ -582,6 +607,9 @@ func answerV2(resp protocol.ResponseV2) answer {
 			r.latest = &protocol.Latest{FetchedAt: l.FetchedAt, Usage: l.Usage}
 			if l.Source != nil {
 				r.latest.Source = *l.Source
+			}
+			if l.EffectiveAt != nil {
+				r.latest.EffectiveAt = *l.EffectiveAt
 			}
 		}
 		a.lanes[id] = r
@@ -628,14 +656,17 @@ func (e *Engine) synced(base string, ans answer, sent map[provider.ID][]backlog.
 				l.unserved = true
 				l.nextStandalone = now.Add(time.Duration(e.d.Rand() * float64(StandaloneFirstMax)))
 			}
-			l.role, l.fetchNow, l.pcs, l.poller, l.serverProblem = "", false, 0, "", ""
+			l.role, l.fetchNow, l.pcs, l.poller, l.serverProblem, l.fetchState = "", false, 0, "", "", ""
 			continue
 		}
 		l.unserved = false
 		if r.problem != l.serverProblem && r.problem != "" {
 			e.d.Log.Printf("server: %s part of the sync: %s", l.id, r.problem)
 		}
-		l.role, l.fetchNow, l.pcs, l.serverProblem = r.role, r.fetchNow, r.pcs, r.problem
+		l.role, l.fetchNow, l.pcs, l.serverProblem, l.fetchState = r.role, r.fetchNow, r.pcs, r.problem, r.fetchState
+		if r.excluded != l.excluded {
+			e.setExcluded(l, r.excluded)
+		}
 		l.poller = ""
 		if r.poller != nil {
 			l.poller = *r.poller
@@ -696,9 +727,80 @@ func (e *Engine) saveState() {
 	}
 }
 
+// setExcluded keeps the server's fetch_excluded for a lane in state.json.
+func (e *Engine) setExcluded(l *lane, on bool) {
+	l.excluded = on
+	if on {
+		if e.state.FetchExcluded == nil {
+			e.state.FetchExcluded = map[string]bool{}
+		}
+		e.state.FetchExcluded[string(l.id)] = true
+		e.d.Log.Printf("server: this PC never fetches %s usage (excluded on the server)", l.id)
+	} else {
+		delete(e.state.FetchExcluded, string(l.id))
+		if len(e.state.FetchExcluded) == 0 {
+			e.state.FetchExcluded = nil
+		}
+		e.d.Log.Printf("server: this PC may fetch %s usage again", l.id)
+	}
+	e.saveState()
+}
+
+// observeClock takes one server clock sample (a schema 2 answer that
+// carries server_time) and logs the offset when it first goes past
+// ClockReportOver, or changes direction.
+func (e *Engine) observeClock(sent, received time.Time, serverTime string) {
+	st, err := time.Parse(time.RFC3339Nano, serverTime)
+	if serverTime == "" || err != nil {
+		return
+	}
+	e.offset.Observe(sent, received, st)
+	d, _ := e.offset.Get()
+	sign := 0
+	switch {
+	case d > ClockReportOver:
+		sign = 1
+	case d < -ClockReportOver:
+		sign = -1
+	}
+	if sign != 0 && sign != e.clockLogged {
+		way, abs := "behind", d
+		if sign < 0 {
+			way, abs = "ahead of", -d
+		}
+		abs = abs.Round(time.Minute)
+		e.d.Log.Printf("clock: this PC's clock is %dh %dm %s the server; times are shown by the server's clock",
+			int(abs/time.Hour), int(abs%time.Hour/time.Minute), way)
+	}
+	e.clockLogged = sign
+}
+
+// reportedOffset is the offset sent as client.clock_offset_ms: only past
+// ClockReportOver (nil otherwise; the server stores nothing then).
+func (e *Engine) reportedOffset() *int64 {
+	d, ok := e.offset.Get()
+	if !ok || d <= ClockReportOver && d >= -ClockReportOver {
+		return nil
+	}
+	v := d.Milliseconds()
+	return &v
+}
+
+// latestTime is when numbers held, in the server's time when known
+// (effective_at), else their fetched_at.
+func latestTime(x protocol.Latest) string {
+	if x.EffectiveAt != "" {
+		return x.EffectiveAt
+	}
+	return x.FetchedAt
+}
+
+// savedKey changes whenever a latest file would be written differently.
+func savedKey(x protocol.Latest) string { return x.FetchedAt + "|" + x.EffectiveAt }
+
 func (e *Engine) setLatest(l *lane, x protocol.Latest) {
-	if l.latest != nil && newer(l.latest.FetchedAt, x.FetchedAt) {
-		return // what is shown is newer (e.g. this device's own fetch)
+	if l.latest != nil && newer(latestTime(*l.latest), latestTime(x)) {
+		return // what is shown is newer (e.g. this device's own fetch), both by the server's clock (PR-10)
 	}
 	l.latest = &x
 	if l.p.Parse(x.Usage).ParseProblem == "" {
@@ -706,7 +808,7 @@ func (e *Engine) setLatest(l *lane, x protocol.Latest) {
 		// longer this PC's to report (review m-S)
 		l.parseProblem = ""
 	}
-	if l.latestPath == "" || l.latestSaved == x.FetchedAt {
+	if l.latestPath == "" || l.latestSaved == savedKey(x) {
 		return
 	}
 	b, err := json.Marshal(x)
@@ -717,8 +819,11 @@ func (e *Engine) setLatest(l *lane, x protocol.Latest) {
 		e.d.Log.Printf("latest: %v", err)
 		return
 	}
-	l.latestSaved = x.FetchedAt
+	l.latestSaved = savedKey(x)
 }
+
+// timeMS is the wire's time layout (UTC, milliseconds).
+const timeMS = "2006-01-02T15:04:05.000Z"
 
 // newer reports whether a is a later timestamp than b.
 func newer(a, b string) bool {
@@ -766,8 +871,12 @@ func (e *Engine) fetch(ctx context.Context, l *lane) {
 		parsed := l.p.Parse(res.Usage)
 		l.parseProblem = parsed.ParseProblem
 		if r, ok := parsed.Row(parsed.MainKey); ok && r.Percent != nil {
-			e.setLatest(l, protocol.Latest{FetchedAt: protocol.Time{Time: res.FetchedAt}.UTC().Format("2006-01-02T15:04:05.000Z"),
-				Source: res.Source, Usage: res.Usage})
+			x := protocol.Latest{FetchedAt: res.FetchedAt.UTC().Format(timeMS), Source: res.Source, Usage: res.Usage}
+			if _, known := e.offset.Get(); known {
+				// in the server's time, with the offset at fetch time (PR-10)
+				x.EffectiveAt = e.offset.Now(res.FetchedAt).UTC().Format(timeMS)
+			}
+			e.setLatest(l, x)
 		}
 	}
 }
@@ -870,6 +979,7 @@ func (id Identity) clientV2(mode string) (protocol.ClientInfo, protocol.DeviceIn
 func (e *Engine) requestV2(wantFresh bool) (protocol.RequestV2, map[provider.ID][]backlog.Item) {
 	req := protocol.RequestV2{Schema: protocol.SchemaV2}
 	req.Client, req.Device, req.Machine = e.d.Identity.clientV2(e.currentClientMode())
+	req.Client.ClockOffsetMS = e.reportedOffset()
 	byProvider := map[provider.ID][]backlog.Item{}
 	ids := make([]string, 0, len(e.lanes))
 	for _, l := range e.lanes {
@@ -924,6 +1034,39 @@ func UninstallRequest(id Identity) protocol.RequestV2 {
 	return req
 }
 
+// Stopping sends the last sync before the agent ends (design D4): event
+// "stopping" with the usual blocks, so the server hands this PC's fetching
+// to another at once. It takes StoppingTimeout at most and any failure is
+// ignored; a server spoken to in schema 1 (no events) is not told. Call it
+// after Run has returned.
+func (e *Engine) Stopping(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, StoppingTimeout)
+	defer cancel()
+	if e.d.Clock.Now().Before(e.fallbackUntil) {
+		return
+	}
+	req, sent := e.requestV2(false)
+	req = protocol.StoppingRequest(req)
+	for _, base := range discover.Candidates(e.state.LastGoodURL, e.state.ServerURLs, e.d.Config.ServerURLs) {
+		if ctx.Err() != nil {
+			return
+		}
+		resp, err := e.d.Syncer.SyncV2(ctx, base, req)
+		if err != nil {
+			continue
+		}
+		ans := answerV2(resp)
+		for id, items := range sent { // delivered as in synced
+			if r, ok := ans.lanes[id]; ok && r.problem != protocol.ProblemUnreadableBlock {
+				if err := e.d.Backlog.Remove(items); err != nil {
+					e.d.Log.Printf("backlog: %v", err)
+				}
+			}
+		}
+		return
+	}
+}
+
 func (e *Engine) publish(now time.Time) {
 	s := status.Snapshot{
 		Version: e.d.Identity.Version, PID: os.Getpid(), UpdatedAt: now.UTC(), Mode: e.mode,
@@ -932,6 +1075,9 @@ func (e *Engine) publish(now time.Time) {
 		ClientMode: e.currentClientMode(), FreshPending: e.fresh.Load() || e.freshWaiting,
 		ClientLatestVersion: e.clientLatest, Providers: map[provider.ID]status.ProviderStatus{},
 		SchemaFallback: e.fallback, Machine: e.d.Identity.MachineSource,
+	}
+	if d, ok := e.offset.Get(); ok {
+		s.ClockOffsetMS = d.Milliseconds()
 	}
 	switch {
 	case e.fallback:
@@ -948,6 +1094,7 @@ func (e *Engine) publish(now time.Time) {
 			Role: l.role, PollerHostname: l.poller, PeersPCs: l.pcs, ServerProblem: l.serverProblem,
 			LastFetchAt: l.lastFetchAt.UTC(), LastFetchStatus: l.lastFetchStatus, LastFetchSource: l.lastFetchSource,
 			FreshPending: s.FreshPending, FallbackCLI: l.login.FallbackCLI, FallbackProblem: l.login.FallbackProblem,
+			FetchState: l.fetchState, FetchExcluded: l.excluded,
 		}
 		if !l.login.ExpiresAt.IsZero() {
 			ps.ExpiresAt = l.login.ExpiresAt.UTC()
@@ -956,6 +1103,9 @@ func (e *Engine) publish(now time.Time) {
 		if x := l.latest; x != nil {
 			if t, err := time.Parse(time.RFC3339Nano, x.FetchedAt); err == nil {
 				ps.LatestFetchedAt = t.UTC()
+			}
+			if t, err := time.Parse(time.RFC3339Nano, latestTime(*x)); err == nil {
+				ps.LatestEffectiveAt = t.UTC()
 			}
 			ps.LatestSource, raw = x.Source, x.Usage
 		}

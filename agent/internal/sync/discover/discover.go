@@ -11,9 +11,11 @@ const Name = "ai-usage.local"
 // MDNSURLs are the server's addresses by name (port 80 and 8700).
 var MDNSURLs = []string{"http://ai-usage.local", "http://ai-usage.local:8700"}
 
-// Candidates lists server URLs to try: the last good one, the mDNS names,
-// the ones the server announced, then the ones from the installer. Entries
-// are normalized and de-duplicated in order; unreadable ones are skipped.
+// Candidates lists server URLs to try: the last good one, the ones from the
+// installer (in its order), the mDNS names, then the ones the server
+// announced (design D7: the installer's address, usually the one the
+// visitor used, answers before a name that may not resolve). Entries are
+// normalized and de-duplicated in order; unreadable ones are skipped.
 func Candidates(lastGood string, announced, installed []string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -30,8 +32,8 @@ func Candidates(lastGood string, announced, installed []string) []string {
 	if lastGood != "" {
 		add(lastGood)
 	}
+	add(installed...)
 	add(MDNSURLs...)
 	add(announced...)
-	add(installed...)
 	return out
 }

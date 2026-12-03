@@ -41,7 +41,7 @@ func vectorFiles(t *testing.T) []string {
 	files, err := filepath.Glob(filepath.Join(vectorDir, "*.json"))
 	must(t, err)
 	sort.Strings(files)
-	if len(files) != 20 {
+	if len(files) != 25 {
 		t.Fatalf("%d vector files", len(files))
 	}
 	return files

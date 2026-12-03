@@ -191,8 +191,11 @@ func TestTokenNeverLeavesCodexPackage(t *testing.T) {
 			}
 		}
 	}
-	// the server got the Codex block with the account, never the token
-	last := srv.all()[len(srv.all())-1]
+	// the server got the Codex block with the account, never the token (the
+	// last sync before the one that says the agent is stopping)
+	all := srv.all()
+	eq(t, strings.Contains(all[len(all)-1], `"event":"stopping"`), true)
+	last := all[len(all)-2]
 	for _, want := range []string{`"provider":"codex"`, `"key":"codex:` + codexFakeAccount + `:` + codexFakeUser + `"`, `"plan_type":"plus"`,
 		`"state":"ok"`, `"http_status":200`} {
 		if !strings.Contains(last, want) {

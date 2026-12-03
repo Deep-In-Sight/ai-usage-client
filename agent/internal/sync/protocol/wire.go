@@ -85,6 +85,10 @@ type ClientInfo struct {
 	OSVersion Opt    `json:"os_version"`
 	Arch      Opt    `json:"arch"`
 	Mode      Opt    `json:"mode"`
+	// ClockOffsetMS is the server's clock minus this PC's, in milliseconds
+	// (schema 2 only, design D8): sent only when it is past 2 min, left out
+	// otherwise, so an older peer sees nothing new.
+	ClockOffsetMS *int64 `json:"clock_offset_ms,omitempty"`
 }
 
 type DeviceInfo struct {
@@ -127,9 +131,14 @@ type Response struct {
 }
 
 type Latest struct {
-	FetchedAt string          `json:"fetched_at"`
-	Source    string          `json:"source,omitempty"` // schema 2: "wham", "app-server"; "" for Claude
-	Usage     json.RawMessage `json:"usage"`
+	FetchedAt string `json:"fetched_at"`
+	// EffectiveAt is when the numbers held in the server's time (schema 2's
+	// latest.effective_at; this PC's own fetch time moved by the server
+	// clock offset); "" when unknown, then FetchedAt is used. Kept in the
+	// latest files; never part of a schema 1 answer.
+	EffectiveAt string          `json:"effective_at,omitempty"`
+	Source      string          `json:"source,omitempty"` // schema 2: "wham", "app-server"; "" for Claude
+	Usage       json.RawMessage `json:"usage"`
 }
 
 type Peers struct {

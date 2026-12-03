@@ -3,6 +3,7 @@
 package clock
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -103,4 +104,51 @@ func (f *Fake) Set(t time.Time) {
 		kept = append(kept, w)
 	}
 	f.waiters = kept
+}
+
+// offsetSamples is how many recent samples Offset keeps (PR-10).
+const offsetSamples = 5
+
+// Offset is the server's clock minus this PC's, measured at each sync
+// (design D8): the median of the last 5 samples, so one slow round trip or
+// one odd answer does not move it. Safe from any goroutine.
+type Offset struct {
+	mu      sync.Mutex
+	samples []time.Duration // oldest first
+}
+
+// Observe adds a sample: a request sent at sent and answered at received
+// (both by this PC's clock), with the server's clock at server.
+func (o *Offset) Observe(sent, received, server time.Time) {
+	mid := sent.Add(received.Sub(sent) / 2)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.samples = append(o.samples, server.Sub(mid))
+	if n := len(o.samples); n > offsetSamples {
+		o.samples = append([]time.Duration(nil), o.samples[n-offsetSamples:]...)
+	}
+}
+
+// Get is the median of the kept samples (with an even count, the middle
+// of the two in the middle); false when there is none yet.
+func (o *Offset) Get() (time.Duration, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	n := len(o.samples)
+	if n == 0 {
+		return 0, false
+	}
+	s := slices.Clone(o.samples)
+	slices.Sort(s)
+	if n%2 == 1 {
+		return s[n/2], true
+	}
+	return s[n/2-1] + (s[n/2]-s[n/2-1])/2, true
+}
+
+// Now is local moved to the server's clock (local itself while no sample
+// is known).
+func (o *Offset) Now(local time.Time) time.Time {
+	d, _ := o.Get()
+	return local.Add(d)
 }

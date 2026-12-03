@@ -154,6 +154,10 @@ type State struct {
 	FetchLimit  FetchLimit `json:"fetch_limit,omitzero"` // Claude's (the v0.8 name)
 	// FetchLimits are the other providers' records, by provider.
 	FetchLimits map[string]FetchLimit `json:"fetch_limits,omitempty"`
+	// FetchExcluded are the providers the server never gives this PC
+	// fetching (reply fetch_excluded, design D1): their lanes do not fetch
+	// on their own either, not even without a server.
+	FetchExcluded map[string]bool `json:"fetch_excluded,omitempty"`
 }
 
 // FetchLimit is the agent's own record of recent usage fetches, kept so that
@@ -162,11 +166,13 @@ type FetchLimit struct {
 	Attempts       []time.Time `json:"attempts,omitempty"`
 	NotBefore      time.Time   `json:"not_before,omitzero"`
 	Consecutive429 int         `json:"consecutive_429,omitempty"`
+	// WaitSeconds is the length of the wait that set NotBefore.
+	WaitSeconds int `json:"wait_seconds,omitempty"`
 }
 
 // IsZero lets omitzero drop an empty record.
 func (f FetchLimit) IsZero() bool {
-	return len(f.Attempts) == 0 && f.NotBefore.IsZero() && f.Consecutive429 == 0
+	return len(f.Attempts) == 0 && f.NotBefore.IsZero() && f.Consecutive429 == 0 && f.WaitSeconds == 0
 }
 
 // LoadState returns the zero State when the file is missing or broken.

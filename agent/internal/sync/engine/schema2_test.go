@@ -266,6 +266,18 @@ func TestEngineBuildsTheVectorRequests(t *testing.T) {
 			var req1 protocol.Request
 			if head.Schema == 2 {
 				must(t, json.Unmarshal(s.Request.Body, &req))
+				// a clock offset this agent sends only past 2 min, and the
+				// renewal fields of a later step of the plan
+				if c := req.Client.ClockOffsetMS; c != nil && *c > -ClockReportOver.Milliseconds() && *c < ClockReportOver.Milliseconds() {
+					continue
+				}
+				renew := false
+				for _, b := range req.Providers {
+					renew = renew || b.Auth.CanRenew != nil || b.Auth.RenewProblem != ""
+				}
+				if renew {
+					continue
+				}
 				// "Refresh now" asks for every provider at once: a refresh
 				// for one block only is not a request this agent sends
 				mixed := false
@@ -333,6 +345,9 @@ func TestEngineBuildsTheVectorRequests(t *testing.T) {
 					got, err = json.Marshal(r1)
 				} else {
 					r2, _ := e.requestV2(fresh)
+					if head.Event != nil && *head.Event == protocol.EventStopping {
+						r2 = protocol.StoppingRequest(r2)
+					}
 					got, err = json.Marshal(r2)
 				}
 				must(t, err)

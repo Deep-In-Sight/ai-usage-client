@@ -196,9 +196,19 @@ func runCmd(env Env, args []string) int {
 		engine.Run(engCtx, e, env.Clock)
 		close(engineDone)
 	}()
+	// stopEngine ends the engine and sends the last sync, event "stopping"
+	// (design D4: Quit, Remove, SIGTERM), once; at most 2 s, a failure is
+	// ignored. On Remove it goes before the uninstall sync.
+	var stopOnce sync.Once
+	stopEngine := func() {
+		stopOnce.Do(func() {
+			cancelEngine()
+			<-engineDone
+			e.Stopping(context.Background())
+		})
+	}
 	finish := func() int {
-		cancelEngine()
-		<-engineDone
+		stopEngine()
 		logger.Print("ai-usage stopped")
 		return 0
 	}
@@ -236,7 +246,7 @@ func runCmd(env Env, args []string) int {
 	loop.remove = func() error {
 		r := newRemover(env)
 		r.stopHelpers = sup.Stop
-		r.stopEngine = func() { cancelEngine(); <-engineDone }
+		r.stopEngine = stopEngine
 		r.unlock = release
 		err := r.run(removalSteps(env.goos(), true))
 		if err != nil {

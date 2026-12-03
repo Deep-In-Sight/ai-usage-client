@@ -35,6 +35,9 @@ type Snapshot struct {
 	// ("os"), MachineNone or MachineNotSent; never the key ("" from an
 	// agent before v0.8.2).
 	Machine string `json:"machine,omitempty"`
+	// ClockOffsetMS is the server's clock minus this PC's, in milliseconds,
+	// as last measured (design D8); 0 while unknown.
+	ClockOffsetMS int64 `json:"clock_offset_ms,omitempty"`
 
 	Providers map[provider.ID]ProviderStatus `json:"providers"`
 }
@@ -64,6 +67,14 @@ type ProviderStatus struct {
 	FallbackProblem string `json:"fallback_problem,omitempty"`
 	FreshPending    bool   `json:"fresh_pending,omitempty"`
 	ServerProblem   string `json:"server_problem,omitempty"` // the server's problem for this provider's block
+	// FetchState is the server's fetch_state for the account: "ok", "stopped"
+	// (no PC can fetch, design D1) or "" (an older server).
+	FetchState string `json:"fetch_state,omitempty"`
+	// FetchExcluded: the server never gives this PC fetching.
+	FetchExcluded bool `json:"fetch_excluded,omitempty"`
+	// LatestEffectiveAt is when the shown numbers held, in the server's
+	// time (LatestFetchedAt when the server gave none).
+	LatestEffectiveAt time.Time `json:"latest_effective_at,omitzero"`
 }
 
 // Machine values besides a source.

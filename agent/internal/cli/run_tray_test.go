@@ -413,6 +413,11 @@ func TestTrayRemoveRemovesEverything(t *testing.T) {
 	}
 	h.click("remove") // the second click removes
 	eq(t, waitCode(t, code), 0)
+	// the stopping event goes before the uninstall event, once
+	ev := fs.events()
+	eq(t, countOf(ev, protocol.EventStopping), 1)
+	eq(t, ev[len(ev)-1], protocol.EventUninstall)
+	eq(t, ev[len(ev)-2], protocol.EventStopping)
 	for _, p := range []string{te.Dirs.Data, te.Dirs.InstallExe} {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s left", p)

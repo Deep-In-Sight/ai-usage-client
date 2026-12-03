@@ -157,14 +157,3 @@ func TestFetchNotAttemptedWithoutLogin(t *testing.T) {
 	eq(t, atomic.LoadInt32(&hits), int32(0))
 	eq(t, src.calls, 1)
 }
-
-func TestBackoff(t *testing.T) {
-	eq(t, Backoff(1, 0), 120*time.Second)
-	eq(t, Backoff(2, 0), 240*time.Second)
-	eq(t, Backoff(3, 0), 480*time.Second)
-	eq(t, Backoff(4, 0), 600*time.Second)
-	eq(t, Backoff(9, 0), 600*time.Second)
-	eq(t, Backoff(1, 300*time.Second), 300*time.Second)
-	eq(t, Backoff(1, 3000*time.Second), 600*time.Second)
-	eq(t, Backoff(60, 0), 600*time.Second)
-}

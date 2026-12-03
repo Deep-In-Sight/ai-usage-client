@@ -67,9 +67,13 @@ address, as any server you connect to does.)
 - Whether you asked for fresh numbers with **Refresh now**
 - When you remove the agent: one last request that says so, so the server
   stops counting this PC at once
+- When the agent ends (Quit, logging out, shutting down): one last request
+  that says so, so another PC takes over fetching at once
+- When this PC's clock is more than 2 minutes off the server's: by how much
 
 Field by field, every sync request carries `schema`, `client.version`,
-`client.os`, `client.os_version`, `client.arch`, `client.mode`, `device.id`,
+`client.os`, `client.os_version`, `client.arch`, `client.mode`,
+`client.clock_offset_ms` (only when the clock is off), `device.id`,
 `device.hostname`, `device.os_user`, `machine.key`, `machine.source`,
 `event`, and one entry per provider with `providers[].provider`,
 `providers[].account.key`, `providers[].account.email`,
@@ -78,6 +82,8 @@ Field by field, every sync request carries `schema`, `client.version`,
 `providers[].account.subscription_type`,
 `providers[].account.rate_limit_tier`, `providers[].account.plan_type`,
 `providers[].auth.state`, `providers[].auth.token_expires_at`,
+`providers[].auth.can_renew` and `providers[].auth.renew_problem` (whether
+this PC can renew the sign-in, and why not),
 `providers[].parse_problem` (whether the agent could read the reply),
 `providers[].results[].account_key`, `providers[].results[].fetched_at`,
 `providers[].results[].http_status`, `providers[].results[].usage`,

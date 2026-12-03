@@ -1,0 +1,396 @@
+{
+  "name": "22-renewable-poller",
+  "description": "An expired sign-in that says can_renew is a candidate and may be poller; a PC that cannot renew is answered standby while the renewable poller keeps the job; a fresh PC replaces the renewable poller; the answer to an order gets effective_at = the server's receive time",
+  "ingest_key": "test-ingest-key-0123456789",
+  "server": {
+    "server_urls": [
+      "http://ai-usage.local",
+      "http://ai-usage.local:8700",
+      "http://192.0.2.10:8700"
+    ],
+    "client_latest_version": null
+  },
+  "steps": [
+    {
+      "at": "2026-01-05T09:00:00.000Z",
+      "request": {
+        "headers": {
+          "Authorization": "Bearer test-ingest-key-0123456789"
+        },
+        "body": {
+          "schema": 2,
+          "client": {
+            "version": "0.9.2",
+            "os": "linux",
+            "os_version": "24.04",
+            "arch": "amd64",
+            "mode": "tray",
+            "clock_offset_ms": null
+          },
+          "device": {
+            "id": "dev-a",
+            "hostname": "TEST-PC-A",
+            "os_user": "user-a"
+          },
+          "machine": {
+            "key": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+            "source": "os"
+          },
+          "event": null,
+          "providers": [
+            {
+              "provider": "claude",
+              "account": {
+                "key": "acc-1",
+                "email": "user-a@example.com",
+                "display_name": "User A",
+                "organization_name": "Example",
+                "organization_type": "claude_max",
+                "subscription_type": "max",
+                "rate_limit_tier": "default_claude_max_20x"
+              },
+              "auth": {
+                "state": "expired",
+                "token_expires_at": "2026-01-05T08:00:00.000Z",
+                "can_renew": true,
+                "renew_problem": null
+              },
+              "parse_problem": null,
+              "results": [],
+              "want_fresh": false
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "providers": [
+            {
+              "provider": "claude",
+              "role": "poller",
+              "fetch_now": true,
+              "fetch_state": "ok",
+              "fetch_excluded": false,
+              "latest": null,
+              "peers": {
+                "devices": 1,
+                "pcs": 1,
+                "poller_hostname": "TEST-PC-A"
+              }
+            }
+          ],
+          "server_time": "2026-01-05T09:00:00.000Z"
+        }
+      }
+    },
+    {
+      "at": "2026-01-05T09:00:10.000Z",
+      "request": {
+        "headers": {
+          "Authorization": "Bearer test-ingest-key-0123456789"
+        },
+        "body": {
+          "schema": 2,
+          "client": {
+            "version": "0.9.2",
+            "os": "linux",
+            "os_version": "24.04",
+            "arch": "amd64",
+            "mode": "tray",
+            "clock_offset_ms": null
+          },
+          "device": {
+            "id": "dev-c",
+            "hostname": "TEST-PC-C",
+            "os_user": "user-c"
+          },
+          "machine": {
+            "key": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+            "source": "os"
+          },
+          "event": null,
+          "providers": [
+            {
+              "provider": "claude",
+              "account": {
+                "key": "acc-1",
+                "email": "user-a@example.com",
+                "display_name": "User A",
+                "organization_name": "Example",
+                "organization_type": "claude_max",
+                "subscription_type": "max",
+                "rate_limit_tier": "default_claude_max_20x"
+              },
+              "auth": {
+                "state": "expired",
+                "token_expires_at": "2026-01-05T08:00:00.000Z",
+                "can_renew": false,
+                "renew_problem": "no_cli"
+              },
+              "parse_problem": null,
+              "results": [],
+              "want_fresh": false
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "providers": [
+            {
+              "provider": "claude",
+              "role": "standby",
+              "fetch_now": false,
+              "fetch_state": "ok",
+              "fetch_excluded": false,
+              "peers": {
+                "devices": 2,
+                "pcs": 2,
+                "poller_hostname": "TEST-PC-A"
+              }
+            }
+          ],
+          "server_time": "2026-01-05T09:00:10.000Z"
+        }
+      }
+    },
+    {
+      "at": "2026-01-05T09:00:20.000Z",
+      "request": {
+        "headers": {
+          "Authorization": "Bearer test-ingest-key-0123456789"
+        },
+        "body": {
+          "schema": 2,
+          "client": {
+            "version": "0.9.2",
+            "os": "linux",
+            "os_version": "24.04",
+            "arch": "amd64",
+            "mode": "tray",
+            "clock_offset_ms": 4000
+          },
+          "device": {
+            "id": "dev-b",
+            "hostname": "TEST-PC-B",
+            "os_user": "user-b"
+          },
+          "machine": {
+            "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "source": "os"
+          },
+          "event": null,
+          "providers": [
+            {
+              "provider": "claude",
+              "account": {
+                "key": "acc-1",
+                "email": "user-a@example.com",
+                "display_name": "User A",
+                "organization_name": "Example",
+                "organization_type": "claude_max",
+                "subscription_type": "max",
+                "rate_limit_tier": "default_claude_max_20x"
+              },
+              "auth": {
+                "state": "ok",
+                "token_expires_at": "2026-01-05T16:00:00.000Z",
+                "can_renew": null,
+                "renew_problem": null
+              },
+              "parse_problem": null,
+              "results": [],
+              "want_fresh": false
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "providers": [
+            {
+              "provider": "claude",
+              "role": "poller",
+              "fetch_now": true,
+              "fetch_state": "ok",
+              "fetch_excluded": false,
+              "peers": {
+                "devices": 3,
+                "pcs": 3,
+                "poller_hostname": "TEST-PC-B"
+              }
+            }
+          ],
+          "server_time": "2026-01-05T09:00:20.000Z"
+        }
+      }
+    },
+    {
+      "at": "2026-01-05T09:00:30.000Z",
+      "request": {
+        "headers": {
+          "Authorization": "Bearer test-ingest-key-0123456789"
+        },
+        "body": {
+          "schema": 2,
+          "client": {
+            "version": "0.9.2",
+            "os": "linux",
+            "os_version": "24.04",
+            "arch": "amd64",
+            "mode": "tray",
+            "clock_offset_ms": null
+          },
+          "device": {
+            "id": "dev-a",
+            "hostname": "TEST-PC-A",
+            "os_user": "user-a"
+          },
+          "machine": {
+            "key": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+            "source": "os"
+          },
+          "event": null,
+          "providers": [
+            {
+              "provider": "claude",
+              "account": {
+                "key": "acc-1",
+                "email": "user-a@example.com",
+                "display_name": "User A",
+                "organization_name": "Example",
+                "organization_type": "claude_max",
+                "subscription_type": "max",
+                "rate_limit_tier": "default_claude_max_20x"
+              },
+              "auth": {
+                "state": "expired",
+                "token_expires_at": "2026-01-05T08:00:00.000Z",
+                "can_renew": true,
+                "renew_problem": null
+              },
+              "parse_problem": null,
+              "results": [],
+              "want_fresh": false
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "providers": [
+            {
+              "provider": "claude",
+              "role": "standby",
+              "fetch_now": false,
+              "fetch_state": "ok",
+              "fetch_excluded": false
+            }
+          ],
+          "server_time": "2026-01-05T09:00:30.000Z"
+        }
+      }
+    },
+    {
+      "at": "2026-01-05T09:00:40.000Z",
+      "request": {
+        "headers": {
+          "Authorization": "Bearer test-ingest-key-0123456789"
+        },
+        "body": {
+          "schema": 2,
+          "client": {
+            "version": "0.9.2",
+            "os": "linux",
+            "os_version": "24.04",
+            "arch": "amd64",
+            "mode": "tray",
+            "clock_offset_ms": 4000
+          },
+          "device": {
+            "id": "dev-b",
+            "hostname": "TEST-PC-B",
+            "os_user": "user-b"
+          },
+          "machine": {
+            "key": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "source": "os"
+          },
+          "event": null,
+          "providers": [
+            {
+              "provider": "claude",
+              "account": {
+                "key": "acc-1",
+                "email": "user-a@example.com",
+                "display_name": "User A",
+                "organization_name": "Example",
+                "organization_type": "claude_max",
+                "subscription_type": "max",
+                "rate_limit_tier": "default_claude_max_20x"
+              },
+              "auth": {
+                "state": "ok",
+                "token_expires_at": "2026-01-05T16:00:00.000Z",
+                "can_renew": null,
+                "renew_problem": null
+              },
+              "parse_problem": null,
+              "results": [
+                {
+                  "account_key": "acc-1",
+                  "fetched_at": "2026-01-05T09:00:36.000Z",
+                  "http_status": 200,
+                  "usage": {
+                    "five_hour": {
+                      "utilization": 10.0,
+                      "resets_at": "2026-01-05T13:00:00.000Z"
+                    },
+                    "seven_day": {
+                      "utilization": 5.0,
+                      "resets_at": "2026-01-08T21:00:00.000Z"
+                    }
+                  }
+                }
+              ],
+              "want_fresh": false
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "providers": [
+            {
+              "provider": "claude",
+              "role": "poller",
+              "fetch_now": false,
+              "fetch_state": "ok",
+              "fetch_excluded": false,
+              "latest": {
+                "fetched_at": "2026-01-05T09:00:36.000Z",
+                "effective_at": "2026-01-05T09:00:40.000Z",
+                "usage": {
+                  "five_hour": {
+                    "utilization": 10.0,
+                    "resets_at": "2026-01-05T13:00:00.000Z"
+                  },
+                  "seven_day": {
+                    "utilization": 5.0,
+                    "resets_at": "2026-01-08T21:00:00.000Z"
+                  }
+                }
+              }
+            }
+          ],
+          "server_time": "2026-01-05T09:00:40.000Z"
+        }
+      }
+    }
+  ]
+}

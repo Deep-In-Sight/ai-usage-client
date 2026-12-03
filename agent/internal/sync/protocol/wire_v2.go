@@ -12,12 +12,17 @@ const SchemaV2 = 2
 // EventUninstall is the event of the last sync before removal.
 const EventUninstall = "uninstall"
 
+// EventStopping is the event of the last sync before the agent ends (Quit,
+// removal, SIGTERM; design D4): the server stops counting on this PC at
+// once.
+const EventStopping = "stopping"
+
 type RequestV2 struct {
 	Schema    int             `json:"schema"`
 	Client    ClientInfo      `json:"client"`
 	Device    DeviceInfo      `json:"device"`
 	Machine   *MachineInfo    `json:"machine"`   // null when there is no machine key
-	Event     *string         `json:"event"`     // null or "uninstall"
+	Event     *string         `json:"event"`     // null, "uninstall" or "stopping"
 	Providers []ProviderBlock `json:"providers"` // never null
 }
 
@@ -68,6 +73,18 @@ type AccountV2 struct {
 type AuthV2 struct {
 	State          string `json:"state"`
 	TokenExpiresAt *Time  `json:"token_expires_at"`
+	// CanRenew and RenewProblem (design 5): whether this PC can renew the
+	// sign-in and why not; left out while unknown.
+	CanRenew     *bool `json:"can_renew,omitempty"`
+	RenewProblem Opt   `json:"renew_problem,omitempty"`
+}
+
+// StoppingRequest is base with event "stopping": the same blocks, so their
+// results are stored as usual (design D4).
+func StoppingRequest(base RequestV2) RequestV2 {
+	ev := EventStopping
+	base.Event = &ev
+	return base
 }
 
 type ResultV2 struct {
@@ -86,14 +103,22 @@ type ResponseV2 struct {
 	NextSyncSeconds     int             `json:"next_sync_seconds"`
 	ServerURLs          []string        `json:"server_urls"`
 	ClientLatestVersion *string         `json:"client_latest_version"`
+	// ServerTime is the server's clock when it answered (UTC, milliseconds);
+	// "" from an older server.
+	ServerTime string `json:"server_time"`
 }
 
 type ProviderReply struct {
-	Provider string    `json:"provider"`
-	Role     string    `json:"role"`
-	FetchNow bool      `json:"fetch_now"`
-	Latest   *LatestV2 `json:"latest"`
-	Peers    PeersV2   `json:"peers"`
+	Provider string `json:"provider"`
+	Role     string `json:"role"`
+	FetchNow bool   `json:"fetch_now"`
+	// FetchState is "ok" (a PC fetches for the account), "stopped" (none
+	// can) or "" (null, or an older server).
+	FetchState string `json:"fetch_state"`
+	// FetchExcluded: the server never gives this PC fetching (design D1).
+	FetchExcluded bool      `json:"fetch_excluded"`
+	Latest        *LatestV2 `json:"latest"`
+	Peers         PeersV2   `json:"peers"`
 	// Problem: null normally; "unreadable_block" means the block's results
 	// were not stored (keep and send them again); any other value means
 	// they were stored.
@@ -104,9 +129,12 @@ type ProviderReply struct {
 const ProblemUnreadableBlock = "unreadable_block"
 
 type LatestV2 struct {
-	FetchedAt string          `json:"fetched_at"`
-	Source    *string         `json:"source"`
-	Usage     json.RawMessage `json:"usage"`
+	FetchedAt string `json:"fetched_at"`
+	// EffectiveAt is when the sample held, in the server's time; null from
+	// an older server.
+	EffectiveAt *string         `json:"effective_at"`
+	Source      *string         `json:"source"`
+	Usage       json.RawMessage `json:"usage"`
 }
 
 type PeersV2 struct {

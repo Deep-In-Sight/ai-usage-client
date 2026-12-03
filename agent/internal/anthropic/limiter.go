@@ -8,8 +8,10 @@ import (
 )
 
 const (
-	backoffBase = 120 * time.Second
-	backoffMax  = 600 * time.Second
+	ladderBase = 300 * time.Second
+	ladderMax  = 3600 * time.Second
+	// maxWait is the longest wait, whatever Retry-After says (design D11, B7).
+	maxWait = 24 * time.Hour
 
 	// MinGap is the shortest time between two fetches, whatever a server says.
 	MinGap = 60 * time.Second
@@ -19,23 +21,18 @@ const (
 	window    = time.Hour
 )
 
-// Backoff is the wait after the n-th 429 in a row:
-// min(600 s, max(120 s × 2^(n−1), Retry-After)).
+// Backoff is the wait after the n-th 429 in a row (design D4, the server's
+// own steps): min(24 h, max(300 s × 2^(n−1) stopping at 3600 s,
+// Retry-After)), so 300, 600, 1200, 2400, then 3600 s.
 func Backoff(consecutive429 int, retryAfter time.Duration) time.Duration {
 	if consecutive429 < 1 {
 		return 0
 	}
-	d := backoffMax
+	d := ladderMax
 	if consecutive429 <= 4 {
-		d = backoffBase << (consecutive429 - 1)
+		d = ladderBase << (consecutive429 - 1)
 	}
-	if retryAfter > d {
-		d = retryAfter
-	}
-	if d > backoffMax {
-		d = backoffMax
-	}
-	return d
+	return min(max(d, retryAfter), maxWait)
 }
 
 // Limiter is the agent's own ceiling on fetches, which no server answer can
@@ -46,12 +43,13 @@ type Limiter struct {
 	mu       sync.Mutex
 	n429     int
 	next     time.Time
-	attempts []time.Time // oldest first, at most HourlyCap
+	wait     time.Duration // the wait that set next
+	attempts []time.Time   // oldest first, at most HourlyCap
 }
 
 // prune drops attempts older than the window and limits the effect of a wall
-// clock that was set back: nothing recorded may wait longer than the longest
-// rule would from now.
+// clock that was set back: nothing recorded may wait longer from now than
+// the wait that was set.
 func (l *Limiter) pruneLocked(now time.Time) {
 	kept := l.attempts[:0]
 	for _, a := range l.attempts {
@@ -63,7 +61,7 @@ func (l *Limiter) pruneLocked(now time.Time) {
 		}
 	}
 	l.attempts = kept
-	if limit := now.Add(backoffMax); l.next.After(limit) {
+	if limit := now.Add(max(l.wait, MinGap)); l.next.After(limit) {
 		l.next = limit
 	}
 }
@@ -101,7 +99,7 @@ func (l *Limiter) Record(r Result) {
 	} else {
 		l.n429 = 0
 	}
-	l.next = r.FetchedAt.Add(gap)
+	l.next, l.wait = r.FetchedAt.Add(gap), gap
 }
 
 // NextAllowed is the earliest time the next fetch may start.
@@ -115,7 +113,8 @@ func (l *Limiter) NextAllowed() time.Time {
 func (l *Limiter) Snapshot() config.FetchLimit {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return config.FetchLimit{Attempts: append([]time.Time(nil), l.attempts...), NotBefore: l.next, Consecutive429: l.n429}
+	return config.FetchLimit{Attempts: append([]time.Time(nil), l.attempts...), NotBefore: l.next, Consecutive429: l.n429,
+		WaitSeconds: int(l.wait / time.Second)}
 }
 
 // Restore loads a saved record.
@@ -128,4 +127,9 @@ func (l *Limiter) Restore(s config.FetchLimit) {
 	}
 	l.next = s.NotBefore
 	l.n429 = s.Consecutive429
+	// a record from before v0.9.2 has no wait: the step it was on
+	l.wait = time.Duration(s.WaitSeconds) * time.Second
+	if l.wait <= 0 {
+		l.wait = max(MinGap, Backoff(l.n429, 0))
+	}
 }

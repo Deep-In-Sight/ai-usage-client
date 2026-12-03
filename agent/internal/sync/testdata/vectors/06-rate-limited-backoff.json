@@ -1,6 +1,6 @@
 {
   "name": "06-rate-limited-backoff",
-  "description": "A 429 answer to an instruction rests the account for 120 seconds, then the poller is told again",
+  "description": "A 429 answer to an instruction rests the account for 300 seconds, then the poller is told again",
   "ingest_key": "test-ingest-key-0123456789",
   "server": {
     "server_urls": [
@@ -151,7 +151,7 @@
       }
     },
     {
-      "at": "2026-01-05T09:02:04.000Z",
+      "at": "2026-01-05T09:05:04.000Z",
       "request": {
         "headers": {
           "Authorization": "Bearer test-ingest-key-0123456789"
@@ -195,7 +195,7 @@
       }
     },
     {
-      "at": "2026-01-05T09:02:05.000Z",
+      "at": "2026-01-05T09:05:05.000Z",
       "request": {
         "headers": {
           "Authorization": "Bearer test-ingest-key-0123456789"
