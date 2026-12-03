@@ -199,6 +199,46 @@ jobs:
           AI_USAGE_KEYCHAIN_TEST: "1"
         run: go test -count=1 -run TestKeychainIntegration -v ./internal/creds/
 
+  # The pseudo-terminal the Claude Code renewal runs in (internal/pty) and
+  # the fake Claude Code (tools/fakeclaude), on each system: the program
+  # sees a terminal, keys reach it, End leaves no process of its group,
+  # and on Windows no console window shows. Draft (usage-freshness plan,
+  # Task 9); the renewal's own checks join it later. Failures become
+  # annotations, readable without a token. No real Claude Code and no
+  # sign-in: fakeclaude writes only its own fake one.
+  renew-pty:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: agent
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: test
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -o pipefail
+          go test -count=1 -v ./internal/pty/ ./tools/fakeclaude/ 2>&1 | tee "$RUNNER_TEMP/pty.log" || {
+            grep -E -- '^[[:space:]]*(--- FAIL|panic:)|_test\.go:[0-9]+:' "$RUNNER_TEMP/pty.log" |
+              head -10 | sed -E 's/^[[:space:]]*/::error title=renew-pty::/'
+            exit 1
+          }
+          pass=$(grep -c -E '^[[:space:]]*--- PASS' "$RUNNER_TEMP/pty.log" || true)
+          skip=$(grep -c -E '^[[:space:]]*--- SKIP' "$RUNNER_TEMP/pty.log" || true)
+          echo "::notice title=renew-pty::$pass passed, $skip skipped"
+
   # The release build on every push: the same files a tag would publish,
   # with the publish step as a dry run.
   build:

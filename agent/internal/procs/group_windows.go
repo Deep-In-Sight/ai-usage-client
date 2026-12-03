@@ -25,15 +25,8 @@ func prepareGroup(cmd *exec.Cmd) {
 // starts joins the job too. (Between the start and this call the child
 // runs for a moment outside the job; codex starts nothing that early.)
 func joinGroup(cmd *exec.Cmd) groupSys {
-	job, err := windows.CreateJobObject(nil, nil)
+	job, err := NewJob()
 	if err != nil {
-		return groupSys{}
-	}
-	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
-		windows.CloseHandle(job)
 		return groupSys{}
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
@@ -47,6 +40,24 @@ func joinGroup(cmd *exec.Cmd) groupSys {
 		return groupSys{}
 	}
 	return groupSys{job: job}
+}
+
+// NewJob makes a job object whose processes all end when the job is
+// terminated or its last handle is closed (also when the agent itself
+// ends). internal/pty puts the program it starts in one.
+func NewJob() (windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, err
+	}
+	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+		windows.CloseHandle(job)
+		return 0, err
+	}
+	return job, nil
 }
 
 func (s groupSys) signal(cmd *exec.Cmd, kill bool) {
