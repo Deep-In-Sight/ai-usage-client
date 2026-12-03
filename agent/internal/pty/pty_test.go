@@ -221,6 +221,24 @@ func TestEndKillsTheGroup(t *testing.T) {
 	}
 }
 
+// End keeps design D2's ending budget (grace + at most 1 s) even when a
+// process of the group will not end: it reports what is left instead of
+// waiting longer.
+func TestEndKeepsItsBudgetWhenAProcessSurvives(t *testing.T) {
+	pidfile := filepath.Join(t.TempDir(), "pids")
+	s, sc := startFake(t, "-mode", "hang", "-pidfile", pidfile)
+	sc.waitFor(t, ">")
+	stubbornKills(t, pidsIn(t, pidfile))
+	began := time.Now()
+	err := s.End(time.Second)
+	if d := time.Since(began); d > 2500*time.Millisecond {
+		t.Errorf("End(1s) took %v, want at most 2.5 s", d)
+	}
+	if err == nil {
+		t.Error("End reported nothing left although the program survived")
+	}
+}
+
 func TestExitedWhenTheProgramEnds(t *testing.T) {
 	s, sc := startFake(t, "-mode", "norenew")
 	sc.waitFor(t, ">")

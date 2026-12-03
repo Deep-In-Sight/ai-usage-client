@@ -85,15 +85,23 @@ func (s *session) End(grace time.Duration) error {
 	waitGone(group, grace)
 	group = members(leader, group) // and whatever started meanwhile
 	signalAll(leader, group, unix.SIGKILL)
+	deadline := time.Now().Add(AfterKill)
+	reaped := true
 	select {
-	case <-s.exited: // reaped
-	case <-time.After(endTimeout):
+	case <-s.exited:
+	case <-time.After(time.Until(deadline)):
+		reaped = false
 	}
-	left := waitGone(group, endTimeout)
+	left := waitGone(group, time.Until(deadline))
 	s.master.Close()
+	var errs []error
 	if len(left) > 0 {
-		s.endErr = fmt.Errorf("pty: processes %v still running after End", left)
+		errs = append(errs, fmt.Errorf("pty: processes %v still running after End", left))
 	}
+	if !reaped {
+		errs = append(errs, fmt.Errorf("pty: process %d not reaped after End", leader))
+	}
+	s.endErr = errors.Join(errs...)
 	return s.endErr
 }
 
@@ -147,11 +155,15 @@ func members(leader int, earlier map[int]bool) map[int]bool {
 	return out
 }
 
+// killProc sends a signal (a variable so that tests can make a process
+// survive SIGKILL).
+var killProc = unix.Kill
+
 func signalAll(leader int, group map[int]bool, sig unix.Signal) {
-	_ = unix.Kill(-leader, sig) // the program's process group
+	_ = killProc(-leader, sig) // the program's process group
 	for pid := range group {
 		if pid > 1 {
-			_ = unix.Kill(pid, sig)
+			_ = killProc(pid, sig)
 		}
 	}
 }

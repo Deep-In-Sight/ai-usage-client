@@ -55,8 +55,10 @@ type Session interface {
 	// for them to end, then SIGKILL, and the program is reaped. Windows:
 	// the pseudo console is closed (the program is told its console
 	// closed), up to grace for it to end, then the job is terminated.
-	// End returns when no process of the group is left (or an error says
-	// which are). Calling it again does nothing.
+	// End takes at most grace plus AfterKill (design D2: 1 s + 1 s = 2 s
+	// ending budget): if a process of the group, the reaping or the pseudo
+	// console is not done by then, End stops waiting and its error says
+	// what is left. Calling it again returns the same error.
 	End(grace time.Duration) error
 }
 
@@ -78,6 +80,7 @@ func Start(c Cmd) (Session, error) {
 	return start(c)
 }
 
-// endTimeout bounds how long End waits, after the last kill, for the group
-// to be gone before it gives up and reports what is left.
-const endTimeout = 5 * time.Second
+// AfterKill is the most End waits after its kill (SIGKILL; terminating
+// the job) for the group to be gone and the terminal to be freed, before
+// it gives up and reports what is left.
+const AfterKill = time.Second

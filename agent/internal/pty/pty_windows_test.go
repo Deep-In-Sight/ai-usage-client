@@ -28,3 +28,20 @@ func groupGone(t *testing.T, s Session, _ int) {
 		t.Errorf("the job still has %d process(es) after End", n)
 	}
 }
+
+// stubbornKills makes terminating the job do nothing and closing the pseudo
+// console hang until the test ends, so that the program survives End (the
+// job's last handle, closed by End, still ends it).
+func stubbornKills(t *testing.T, _ []int) {
+	oldTerm, oldClose := terminateJob, closePseudoConsole
+	release := make(chan struct{})
+	terminateJob = func(windows.Handle, uint32) error { return nil }
+	closePseudoConsole = func(pc windows.Handle) {
+		<-release
+		oldClose(pc)
+	}
+	t.Cleanup(func() {
+		close(release)
+		terminateJob, closePseudoConsole = oldTerm, oldClose
+	})
+}

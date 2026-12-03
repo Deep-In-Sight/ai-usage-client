@@ -14,6 +14,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// terminateJob and closePseudoConsole are variables so that tests can
+// make a process survive or the pseudo console hang.
+var (
+	terminateJob       = windows.TerminateJobObject
+	closePseudoConsole = windows.ClosePseudoConsole
+)
+
 // stillActive is GetExitCodeProcess's code for a running process.
 const stillActive = 259
 
@@ -217,32 +224,33 @@ func (s *session) End(grace time.Duration) error {
 	// Closing the pseudo console tells the program its console closed.
 	closed := make(chan struct{})
 	go func() {
-		windows.ClosePseudoConsole(s.pc)
+		closePseudoConsole(s.pc)
 		close(closed)
 	}()
 	select {
 	case <-s.exited:
 	case <-time.After(grace):
 	}
-	_ = windows.TerminateJobObject(s.job, 1)
-	end := time.Now().Add(endTimeout)
+	_ = terminateJob(s.job, 1)
+	deadline := time.Now().Add(AfterKill)
 	left := s.activeInJob()
-	for left != 0 && time.Now().Before(end) {
+	for left != 0 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 		left = s.activeInJob()
 	}
 	s.leftInJob = left
-	select {
-	case <-s.exited:
-	case <-time.After(time.Until(end)):
-	}
 	var errs []error
 	if left != 0 {
 		errs = append(errs, fmt.Errorf("pty: %d process(es) still in the job after End", left))
 	}
 	select {
+	case <-s.exited:
+	case <-time.After(time.Until(deadline)):
+		errs = append(errs, errors.New("pty: the program has not ended after End"))
+	}
+	select {
 	case <-closed:
-	case <-time.After(time.Until(end) + time.Second):
+	case <-time.After(time.Until(deadline)):
 		errs = append(errs, errors.New("pty: the pseudo console did not close"))
 	}
 	s.inMu.Lock()
@@ -252,7 +260,7 @@ func (s *session) End(grace time.Duration) error {
 	select {
 	case <-s.pumpDone:
 		closeAll(s.out)
-	case <-time.After(time.Second):
+	case <-time.After(time.Until(deadline)):
 		// a read still waits on it; closing the handle under it is unsafe
 	}
 	closeAll(s.job)
