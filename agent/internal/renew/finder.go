@@ -79,8 +79,10 @@ func (f *ClaudeFinder) look() (string, string) {
 		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		if f.goos() != "windows" && st.Mode().Perm()&0o111 == 0 {
-			continue // not executable: the shell would not run it either
+		// not executable: the shell would not run it either (the bits are
+		// those of this system's files, whatever names GOOS asks for)
+		if runtime.GOOS != "windows" && st.Mode().Perm()&0o111 == 0 {
+			continue
 		}
 		if Native(p) {
 			return p, ""
