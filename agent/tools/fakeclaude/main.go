@@ -185,6 +185,10 @@ func run(args []string, w world) int {
 	if wd, err := os.Getwd(); err == nil {
 		rec("DIR " + wd)
 	}
+	if w.tty != nil {
+		in, out := w.tty()
+		rec("TTY stdin=" + yes(in) + " stdout=" + yes(out))
+	}
 	env := append([]string(nil), w.env...)
 	sort.Strings(env)
 	for _, kv := range env {

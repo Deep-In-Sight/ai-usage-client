@@ -112,9 +112,12 @@ func start(c Cmd) (Session, error) {
 		return fail(err)
 	}
 	// Suspended until it is in the job, so that nothing it starts is ever
-	// outside the job; no console window.
+	// outside the job. No CREATE_NO_WINDOW: with it the program gets no
+	// console at all, not the pseudo console (CI, windows-2025: nothing
+	// reached the terminal); a pseudo console has no visible window anyway
+	// (TestNoConsoleWindow).
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT |
-		windows.CREATE_SUSPENDED | procs.CreateNoWindow)
+		windows.CREATE_SUSPENDED)
 	var pi windows.ProcessInformation
 	if err := windows.CreateProcess(app, line, nil, nil, false, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
 		return fail(&os.PathError{Op: "start", Path: c.Path, Err: err})

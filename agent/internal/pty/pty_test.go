@@ -56,6 +56,9 @@ func goBin() string {
 
 // screen collects a session's output (in memory, for the test only).
 type screen struct {
+	// diag says, when a wait fails, what fakeclaude found (its record's
+	// TTY line) and whether it has ended.
+	diag func() string
 	mu   sync.Mutex
 	buf  bytes.Buffer
 	done chan struct{}
@@ -97,7 +100,11 @@ func (sc *screen) waitFor(t *testing.T, want string) {
 			return
 		}
 		if time.Now().After(end) {
-			t.Fatalf("no %q on the terminal; it shows %q", want, sc.text())
+			d := ""
+			if sc.diag != nil {
+				d = sc.diag()
+			}
+			t.Fatalf("no %q on the terminal; it shows %q%s", want, sc.text(), d)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -105,12 +112,31 @@ func (sc *screen) waitFor(t *testing.T, want string) {
 
 func startFake(t *testing.T, args ...string) (Session, *screen) {
 	t.Helper()
+	rec := filepath.Join(t.TempDir(), "record")
+	args = append([]string{"-record", rec}, args...)
 	s, err := Start(Cmd{Path: fakeClaudeBin, Args: args, Dir: t.TempDir(), Env: testEnv(t)})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = s.End(time.Second) })
-	return s, watch(s)
+	sc := watch(s)
+	sc.diag = func() string {
+		ended := "running"
+		select {
+		case <-s.Exited():
+			ended = "ended"
+		default:
+		}
+		b, _ := os.ReadFile(rec)
+		var tty []string
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(l, "TTY ") || strings.HasPrefix(l, "LINE ") {
+				tty = append(tty, l)
+			}
+		}
+		return fmt.Sprintf(" (fakeclaude %s; record %d bytes: %q)", ended, len(b), tty)
+	}
+	return s, sc
 }
 
 // testEnv is this process's environment with HOME (and USERPROFILE) in a
