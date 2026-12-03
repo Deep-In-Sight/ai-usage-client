@@ -46,9 +46,9 @@ func openPTY(cols, rows uint16) (master, tty *os.File, err error) {
 // sZomb is a zombie's p_stat (<sys/proc.h>).
 const sZomb = 5
 
-// listProcs lists every process through sysctl kern.proc.all; the session
+// listProcsSys lists every process through sysctl kern.proc.all; the session
 // comes from getsid.
-func listProcs() []proc {
+func listProcsSys() []proc {
 	kps, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return nil

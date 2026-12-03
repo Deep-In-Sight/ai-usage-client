@@ -44,8 +44,8 @@ func openPTY(cols, rows uint16) (master, tty *os.File, err error) {
 	return os.NewFile(uintptr(fd), "/dev/ptmx"), os.NewFile(uintptr(tfd), name), nil
 }
 
-// listProcs lists every process from /proc.
-func listProcs() []proc {
+// listProcsSys lists every process from /proc.
+func listProcsSys() []proc {
 	ents, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil

@@ -80,11 +80,11 @@ func (s *session) End(grace time.Duration) error {
 	s.ended = true
 	leader := s.cmd.Process.Pid
 
-	group := members(leader, nil)
-	signalAll(leader, group, unix.SIGTERM)
+	group := members(leader, s.unreaped(), nil)
+	signalAll(leader, s.unreaped(), group, unix.SIGTERM)
 	waitGone(group, grace)
-	group = members(leader, group) // and whatever started meanwhile
-	signalAll(leader, group, unix.SIGKILL)
+	group = members(leader, s.unreaped(), group) // and whatever started meanwhile
+	signalAll(leader, s.unreaped(), group, unix.SIGKILL)
 	deadline := time.Now().Add(AfterKill)
 	reaped := true
 	select {
@@ -105,6 +105,18 @@ func (s *session) End(grace time.Duration) error {
 	return s.endErr
 }
 
+// unreaped says whether the program has not been reaped yet, so that its
+// pid (and process group id) is still its own and not possibly another
+// process's.
+func (s *session) unreaped() bool {
+	select {
+	case <-s.exited:
+		return false
+	default:
+		return true
+	}
+}
+
 // proc is one process as the system lists it.
 type proc struct {
 	pid, ppid, sid int
@@ -112,9 +124,10 @@ type proc struct {
 }
 
 // members are the live processes of the program's group: every process in
-// its session, every descendant of the program or of an earlier member
-// (a process that left the session), and the earlier members still alive.
-func members(leader int, earlier map[int]bool) map[int]bool {
+// its session, every descendant of the program (only while leaderOurs: the
+// program is not yet reaped) or of an earlier member (a process that left
+// the session), and the earlier members still alive.
+func members(leader int, leaderOurs bool, earlier map[int]bool) map[int]bool {
 	ps := listProcs()
 	out := map[int]bool{}
 	children := map[int][]int{}
@@ -125,11 +138,14 @@ func members(leader int, earlier map[int]bool) map[int]bool {
 		}
 		live[p.pid] = true
 		children[p.ppid] = append(children[p.ppid], p.pid)
-		if p.sid == leader || p.pid == leader {
+		if p.sid == leader || (leaderOurs && p.pid == leader) {
 			out[p.pid] = true
 		}
 	}
-	queue := []int{leader}
+	var queue []int
+	if leaderOurs {
+		queue = append(queue, leader)
+	}
 	for pid := range earlier {
 		if live[pid] {
 			out[pid] = true
@@ -155,12 +171,18 @@ func members(leader int, earlier map[int]bool) map[int]bool {
 	return out
 }
 
+// listProcs lists every process (a variable so that tests can give a
+// made-up list).
+var listProcs = listProcsSys
+
 // killProc sends a signal (a variable so that tests can make a process
 // survive SIGKILL).
 var killProc = unix.Kill
 
-func signalAll(leader int, group map[int]bool, sig unix.Signal) {
-	_ = killProc(-leader, sig) // the program's process group
+func signalAll(leader int, leaderOurs bool, group map[int]bool, sig unix.Signal) {
+	if leaderOurs {
+		_ = killProc(-leader, sig) // the program's process group
+	}
 	for pid := range group {
 		if pid > 1 {
 			_ = killProc(pid, sig)
