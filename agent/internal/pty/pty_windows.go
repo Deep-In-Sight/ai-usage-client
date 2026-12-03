@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -30,8 +31,9 @@ type session struct {
 	proc windows.Handle
 	job  windows.Handle
 
-	inMu sync.Mutex
-	in   windows.Handle // our end of its input; 0 after End
+	inMu      sync.Mutex     // held while a Write uses in
+	in        windows.Handle // our end of its input, closed once by End
+	inClosing atomic.Bool    // set by End: Write refuses
 
 	exited   chan struct{}
 	chunks   chan []byte   // output read by the pump
@@ -200,9 +202,12 @@ func (s *session) Read(b []byte) (int, error) {
 }
 
 func (s *session) Write(b []byte) (int, error) {
+	if s.inClosing.Load() {
+		return 0, os.ErrClosed
+	}
 	s.inMu.Lock()
 	defer s.inMu.Unlock()
-	if s.in == 0 {
+	if s.inClosing.Load() {
 		return 0, os.ErrClosed
 	}
 	var n uint32
@@ -253,10 +258,7 @@ func (s *session) End(grace time.Duration) error {
 	case <-time.After(time.Until(deadline)):
 		errs = append(errs, errors.New("pty: the pseudo console did not close"))
 	}
-	s.inMu.Lock()
-	closeAll(s.in)
-	s.in = 0
-	s.inMu.Unlock()
+	s.closeInput()
 	select {
 	case <-s.pumpDone:
 		closeAll(s.out)
@@ -271,6 +273,24 @@ func (s *session) End(grace time.Duration) error {
 	}
 	s.endErr = errors.Join(errs...)
 	return s.endErr
+}
+
+// closeInput closes our end of the input without waiting behind a Write
+// that blocks (a program that reads no input): it cancels that write and,
+// if the write still holds the handle, closes it once the write returns.
+func (s *session) closeInput() {
+	s.inClosing.Store(true)
+	_ = windows.CancelIoEx(s.in, nil)
+	if s.inMu.TryLock() {
+		closeAll(s.in)
+		s.inMu.Unlock()
+		return
+	}
+	go func() {
+		s.inMu.Lock()
+		closeAll(s.in)
+		s.inMu.Unlock()
+	}()
 }
 
 // activeInJob is the number of processes in the job (-1 if unknown).

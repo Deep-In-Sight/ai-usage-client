@@ -2,6 +2,7 @@ package pty
 
 import (
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -44,4 +45,41 @@ func stubbornKills(t *testing.T, _ []int) {
 		close(release)
 		terminateJob, closePseudoConsole = oldTerm, oldClose
 	})
+}
+
+// A Write that blocks (the program reads no input) must not hold End up.
+func TestEndIsNotHeldByAStuckWrite(t *testing.T) {
+	s, sc := startFake(t, "-mode", "norenew")
+	sc.waitFor(t, ">")
+	ws := s.(*session)
+	var r, w windows.Handle
+	if err := windows.CreatePipe(&r, &w, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(r) // nobody reads it: a big write blocks
+	windows.CloseHandle(ws.in)
+	ws.in = w
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := s.Write(make([]byte, 4<<20))
+		wrote <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	ended := make(chan error, 1)
+	began := time.Now()
+	go func() { ended <- s.End(time.Second) }()
+	select {
+	case <-ended:
+		if d := time.Since(began); d > 2500*time.Millisecond {
+			t.Errorf("End took %v behind a stuck Write", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("End is held by a stuck Write")
+	}
+	select {
+	case err := <-wrote:
+		t.Logf("the stuck Write returned: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Log("the stuck Write has not returned (its handle is closed once it does)")
+	}
 }
